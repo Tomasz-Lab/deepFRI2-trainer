@@ -265,12 +265,13 @@ def create_data_loaders(dataset, split_dir: Path | str, batch_size=32, num_worke
     return train_dataloader, eval_dataloader
 
 
-def create_test_loader(dataset, batch_size=32, num_workers=4, seed=None, shuffle=False):
+def create_test_loader(dataset, batch_size=32, num_workers=4, seed=None, shuffle=False, drop_last=False):
     """Build a loader over the whole dataset."""
     test_dataloader = torch.utils.data.DataLoader(
         dataset,
         batch_size=batch_size,
         shuffle=shuffle,
+        drop_last=drop_last,
         num_workers=num_workers,
         pin_memory=True,
         persistent_workers=False,

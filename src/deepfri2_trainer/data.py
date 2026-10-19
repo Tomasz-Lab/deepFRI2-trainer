@@ -72,6 +72,15 @@ def load_targets(cfg: RunConfig) -> Targets:
         task_kind=cfg.task_kind,
     )
 
+    # Optional `data.train_subset`: a file of protein ids (first column) that restricts the train
+    # split, e.g. 90 % of it for the sub-models and the other 10 % for a held-out fusion gate.
+    # Label space, class weights and target scaler stay those of the full task.
+    subset = cfg.data.get("train_subset")
+    if subset:
+        keep = {line.split()[0] for line in open(subset) if line.strip()}
+        targets.protein_vectors = {k: v for k, v in targets.protein_vectors.items() if k in keep}
+        print(f"train subset: {len(targets.protein_vectors)} proteins from {subset}")
+
     if targets.protein_vectors_cazy is not None:
         # The CAZy target matrix is built independently; its label space must match.
         go_indices_cazy = _load_pickle_for_ontology(cazy_go_indices_path, ont)
@@ -133,7 +142,11 @@ def build_loaders(cfg: RunConfig, targets: Targets) -> Loaders:
     if targets.protein_vectors_eval is None:
         train_loader, eval_loader = create_data_loaders(trainval, cfg.split_dir, **loader_kwargs)
     else:
-        train_loader = create_test_loader(trainval, shuffle=True, **loader_kwargs)
+        # Optional `data.drop_last_train`: drop the last incomplete train batch each epoch (a batch
+        # of one protein cannot train the StructuralProber's BatchNorm).
+        train_loader = create_test_loader(trainval, shuffle=True,
+                                          drop_last=bool(cfg.data.get("drop_last_train", False)),
+                                          **loader_kwargs)
         eval_loader = create_test_loader(
             dataset("evalset", targets.protein_vectors_eval, None), **loader_kwargs
         )

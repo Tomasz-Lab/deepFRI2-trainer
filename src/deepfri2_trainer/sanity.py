@@ -198,7 +198,8 @@ def check_fusion_branches(
         path = _submodel_test_predictions(cfg, reference, branch)
         if path is None:
             return False
-        table = pd.read_csv(path, delimiter="\t", header=None, names=["protein", "go_term", "score"])
+        table = pd.read_csv(path, delimiter="\t", header=None, names=["protein", "go_term", "score"],
+                            dtype={"protein": str})
         expected = table[table["protein"] == protein]["score"].to_numpy()
         assert expected.size, f"{protein} has no predictions in {path}"
         scores = output_scores(logits[prot_idx].detach().float().cpu().numpy(), cfg.task_kind,

@@ -61,7 +61,7 @@ def build_structure_model(
         amp_dtype = getattr(torch, amp_dtype)
     hidden_dim = int(spec["hidden_dim"])
 
-    return module.StructuralProber(
+    model = module.StructuralProber(
         num_labels=num_labels,
         arch_to_size_diag={f"diag_{i}": m_diag for i in range(1, int(spec["num_diag"]) + 1)},
         arch_to_size_anti={f"anti_{i}": m_anti for i in range(1, int(spec["num_anti"]) + 1)},
@@ -82,6 +82,16 @@ def build_structure_model(
         hidden_dim_in=hidden_dim,
         hidden_dim_out=hidden_dim,
     )
+    # Optional `structure_model.bn1_clamp`: the ±limit applied after bn1 (StructuralProber always
+    # sets 10, as used for GO); null disables it. Absent -> unchanged deepFRI2 behaviour.
+    if "bn1_clamp" in spec:
+        model.bn1_clamp = None if spec["bn1_clamp"] is None else float(spec["bn1_clamp"])
+    # Optional `structure_model.distogram_dtype` (e.g. bfloat16): round the input distogram to that
+    # precision before the (fp32) model. Weights and checkpoints are unchanged. Absent -> no rounding.
+    if spec.get("distogram_dtype"):
+        dtype, forward = getattr(torch, spec["distogram_dtype"]), model.forward
+        model.forward = lambda inputs, disto, mask, *a, **k: forward(inputs, disto.to(dtype).to(disto.dtype), mask, *a, **k)
+    return model
 
 
 def load_weights(model: nn.Module, checkpoint: Path | str, strict: bool = True):
