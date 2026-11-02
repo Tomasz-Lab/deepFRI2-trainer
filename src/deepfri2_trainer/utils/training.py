@@ -417,6 +417,10 @@ def calculate_fmax(predictions, targets, propagate=None, steps: int = 51,
     ``max_proteins`` subsamples the rows with a fixed seed, so the estimate is comparable
     across epochs. It exists for the train split: propagating all probabilities every
     epoch would cost gigabytes, while a fixed 10k-protein sample costs the same as eval.
+
+    Missing labels (NaN): a term with no label in the split is not scored -- it is still
+    propagated through, so a GO-term subset task keeps the full model's hierarchy -- and any
+    remaining NaN counts as negative.
     """
     if max_proteins is not None and predictions.shape[0] > max_proteins:
         rows = np.random.default_rng(seed).choice(
@@ -427,6 +431,9 @@ def calculate_fmax(predictions, targets, propagate=None, steps: int = 51,
     probabilities = sigmoid(predictions)
     if propagate is not None:
         probabilities = propagate(probabilities)
+    if np.isnan(np.sum(targets)):  # one pass; GO targets never have gaps and are not copied
+        scored = ~np.isnan(targets).all(axis=0)
+        probabilities, targets = probabilities[:, scored], np.nan_to_num(targets[:, scored])
     truth = targets.astype(bool)
     support = np.maximum(truth.sum(axis=1), 1)
 
@@ -478,8 +485,8 @@ def log_metrics(
         metrics.update({f"{split}/{name}": value for name, value in zip(names, prfs)})
         metrics.update({f"{split}/{key}": value for key, value in (prfs[3] or {}).items()})
 
-    if task_kind is not None:
-        eval_fmax = train_fmax = None  # Fmax is GO's metric; a custom task leaves it at nan
+    if task_kind not in (None, "multilabel"):
+        eval_fmax = train_fmax = None  # Fmax needs multi-label outputs; other custom tasks leave it at nan
     if eval_fmax is not None:
         metrics["eval/fmax"], metrics["eval/fmax_threshold"] = eval_fmax
     if train_fmax is not None:
@@ -571,9 +578,9 @@ def train_model(
         propagate: Optional DAG propagator; enables the protein-centric train/eval Fmax.
         fmax_max_proteins: Cap on proteins used for Fmax (fixed subsample, comparable across
             epochs); keeps the train-split Fmax affordable.
-        task_kind: None for a GO run (macro P/R/F1 + Fmax). A custom task has no Fmax (it
-            stays nan); "multilabel" adds AUROC to P/R/F1, "multiclass" reports accuracy
-            and macro F1, "regression" MSE/MAE/R2.
+        task_kind: None for a GO run (macro P/R/F1 + Fmax). "multilabel" adds AUROC to P/R/F1
+            and Fmax (unpropagated unless ``propagate`` is given, e.g. a subset of GO terms);
+            "multiclass" reports accuracy and macro F1, "regression" MSE/MAE/R2 (no Fmax).
 
     Returns:
         Trained model and evaluation metrics, including ``history``: one record per epoch.
@@ -630,7 +637,7 @@ def train_model(
                 prfs_eval = calculate_metrics(eval_predictions, eval_targets, threshold, auroc)
 
             eval_fmax = train_fmax = (float("nan"), float("nan"))
-            if task_kind is None:
+            if task_kind in (None, "multilabel"):  # a multi-label task gets Fmax over its own labels
                 eval_fmax = calculate_fmax(
                     eval_predictions, eval_targets, propagate, max_proteins=fmax_max_proteins
                 )

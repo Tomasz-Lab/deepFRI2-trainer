@@ -406,7 +406,7 @@ def bars(
         if annotate:
             for x, height in zip(offsets, heights):
                 if not np.isnan(height):
-                    ax.text(x, height, f"{height:.2f}", ha="center", va="bottom", fontsize=6, rotation=90)
+                    ax.text(x, height, f"{height:.3f}", ha="center", va="bottom", fontsize=6, rotation=0)
 
     ax.set_xticks(positions, ontologies)
     ax.set_ylabel(label_of("metric", metric))

@@ -140,7 +140,8 @@ def build_loaders(cfg: RunConfig, targets: Targets) -> Loaders:
 
     trainval = dataset("trainval", targets.protein_vectors, "AFDB_v4")  # AF-<id>-F1-model_v4_A
     if targets.protein_vectors_eval is None:
-        train_loader, eval_loader = create_data_loaders(trainval, cfg.split_dir, **loader_kwargs)
+        train_loader, eval_loader = create_data_loaders(
+            trainval, cfg.split_dir, drop_last=bool(cfg.data.get("drop_last_train", False)), **loader_kwargs)
     else:
         # Optional `data.drop_last_train`: drop the last incomplete train batch each epoch (a batch
         # of one protein cannot train the StructuralProber's BatchNorm).

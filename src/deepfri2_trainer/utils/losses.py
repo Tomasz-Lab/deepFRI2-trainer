@@ -38,7 +38,9 @@ class WeightedFocalLoss(nn.Module):
             self.alpha = None
 
     def forward(self, inputs, targets):
-        ce_loss = F.binary_cross_entropy_with_logits(inputs, targets, reduction="none")
+        # NaN marks a missing label (a GO-term subset task, see MCLossDAG); it is left out of the mean.
+        present = ~targets.isnan()
+        ce_loss = F.binary_cross_entropy_with_logits(inputs, targets.nan_to_num(0.0), reduction="none")
         pt = torch.exp(-ce_loss)
 
         if self.alpha is not None:
@@ -46,7 +48,7 @@ class WeightedFocalLoss(nn.Module):
         else:
             focal_loss = (1 - pt) ** self.gamma * ce_loss
 
-        return focal_loss.mean()
+        return focal_loss[present].mean()
 
 
 class DAGPropagator:
@@ -162,15 +164,21 @@ class MCLossDAG(nn.Module):
         return max(depth)
 
     def forward(self, logits, targets):
+        """NaN in ``targets`` marks a missing label: it takes no part in the loss and counts as
+        not positive inside the max-propagation. That is how a model keeps its full GO output
+        layer while being trained on a subset of terms: a negative term still pulls down its
+        descendants (they cannot hold if it does not), a positive one is credited only through
+        itself. Without NaN this is exactly the original loss."""
         outputs = torch.sigmoid(logits)
-        targets = targets.to(dtype=outputs.dtype)
+        present = ~targets.isnan()
+        targets = targets.nan_to_num(0.0).to(dtype=outputs.dtype)
 
         constr_output = self.get_constr_out(outputs)
 
         train_output = self.get_constr_out(targets * outputs)
         train_output = (1 - targets) * constr_output + targets * train_output
 
-        base = F.binary_cross_entropy(train_output.float(), targets.float())
+        base = F.binary_cross_entropy(train_output.float()[present], targets.float()[present])
 
         # Optional explicit penalty on RAW hierarchy violations (before propagation):
         # enforce outputs[parent] >= outputs[child] on direct edges.

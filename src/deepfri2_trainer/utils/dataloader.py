@@ -217,7 +217,7 @@ def _generator(seed: int | None):
     return generator
 
 
-def create_data_loaders(dataset, split_dir: Path | str, batch_size=32, num_workers=4, seed=None):
+def create_data_loaders(dataset, split_dir: Path | str, batch_size=32, num_workers=4, seed=None, drop_last=False):
     """Split the dataset by the mmseqs train/eval assignment and build both loaders."""
     # TODO: should be an output of TargetMatrix
     split_dir = Path(split_dir)
@@ -228,8 +228,10 @@ def create_data_loaders(dataset, split_dir: Path | str, batch_size=32, num_worke
     train_df = pd.read_csv(TRAIN_IDX, **kwargs)
     val_df = pd.read_csv(VAL_IDX, **kwargs)
 
-    train_proteins = train_df["protein_id"].unique()
-    val_proteins = val_df["protein_id"].unique()
+    # Keep only proteins the dataset holds (all of them, unless `data.train_subset` filtered it).
+    available = set(dataset.protein_ids)
+    train_proteins = [p for p in train_df["protein_id"].unique() if p in available]
+    val_proteins = [p for p in val_df["protein_id"].unique() if p in available]
 
     train_dataset = copy.deepcopy(dataset)
     val_dataset = copy.deepcopy(dataset)
@@ -241,6 +243,7 @@ def create_data_loaders(dataset, split_dir: Path | str, batch_size=32, num_worke
         train_dataset,
         batch_size=batch_size,
         shuffle=True,
+        drop_last=drop_last,
         num_workers=num_workers,
         pin_memory=True,
         # persistent_workers=False: with several DataLoaders constructed upfront, persistent
