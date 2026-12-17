@@ -33,7 +33,7 @@ data:
 # Target-matrix construction (`python preprocess.py`). Paths are in paths.yaml :: preprocess.
 preprocess:
   # Annotation qualities admitted into the TRAINING labels. The ground truth the CAFA
-  # evaluation scores against is always HQ only, whatever is listed here.
+  # evaluation scores against is always HQ only, no matter what is listed here.
   qualities: ['HQ']
 
   # Drop each ontology's root term (GO:0003674 / GO:0005575 / GO:0008150) from the label space. 
