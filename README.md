@@ -166,3 +166,7 @@ src/deepfri2_trainer/
 ```
 
 Automatic checks run with every training: [checks](documentation/checks.md).
+
+## Troubleshooting
+
+If you run into installation problems, find a bug, or would like to propose an improvement, please raise an issue or write directly to p.szczerbiak[at]sanoscience.org.
