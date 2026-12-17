@@ -181,7 +181,7 @@ def run_stage(
         print(f"{targets.num_labels} GO terms | embedding size {loaders.emb_size}")
 
         # build_model applies the run's backend flags, so probe after it.
-        model = build_model(cfg, targets.num_labels, loaders.emb_size, device)
+        model = build_model(cfg, targets.num_labels, loaders.emb_size, device, go_terms=targets.go_terms)
 
         sensitivity = probe_backend_sensitivity(cfg, device) if check_architecture_parity else None
         if sensitivity is not None:

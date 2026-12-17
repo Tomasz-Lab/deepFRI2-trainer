@@ -11,6 +11,7 @@ is attached to the config at that point via :meth:`RunConfig.set_run_name`.
 from __future__ import annotations
 
 import copy
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +49,33 @@ DEFAULT_SELECTION_MIN_EPOCH = 5
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "configs"
 
+#: Roots of `paths.yaml`, in the order in which they are resolved. Each may refer to the roots
+#: preceding it, and each may be overridden by an environment variable, so that moving to another
+#: machine requires no edit to the file. `source_data` is the published tree downloaded before
+#: retraining. `fridata_root` is the embedding and distogram store, which is too large to publish
+#: and therefore often held on a separate mount.
+ROOTS = {
+    "project_location": "PROJECT_LOCATION",
+    "source_data": "DEEPFRI2_SOURCE_DATA",
+    "fridata_root": "DEEPFRI2_FRIDATA",
+}
+
+
+def resolve_roots(paths: dict) -> dict[str, str]:
+    """Expand the `paths.yaml` roots, honouring the environment overrides in :data:`ROOTS`.
+
+    Each root is formatted against the roots already resolved, so that `source_data` may be
+    written as `'{project_location}/...'`. The values are returned as strings, ready to be passed
+    to `str.format`.
+    """
+    resolved: dict[str, str] = {}
+    for key, env in ROOTS.items():
+        value = os.getenv(env) or paths.get(key)
+        if value is None:
+            continue
+        resolved[key] = str(value).format(**resolved)
+    return resolved
+
 
 def _deep_merge(base: dict, override: dict) -> dict:
     out = copy.deepcopy(base)
@@ -56,6 +84,14 @@ def _deep_merge(base: dict, override: dict) -> dict:
             out[key] = _deep_merge(out[key], value)
         else:
             out[key] = copy.deepcopy(value)
+    return out
+
+
+def _format_roots(template: str, roots: dict[str, str]) -> str:
+    """Fill only the root placeholders of `template`, leaving every other one in place."""
+    out = template
+    for key, value in roots.items():
+        out = out.replace("{" + key + "}", value)
     return out
 
 
@@ -318,6 +354,11 @@ class RunConfig:
         return Path(self.raw["project_location"])
 
     @property
+    def roots(self) -> dict[str, str]:
+        """The resolved `paths.yaml` roots, for filling `layout` templates."""
+        return {key: self.raw[key] for key in ROOTS if key in self.raw}
+
+    @property
     def deepfri2_src(self) -> Path | None:
         value = self.raw.get("deepfri2_src")
         return Path(value) if value else None
@@ -327,7 +368,11 @@ class RunConfig:
         return Path(self.raw["runs_dir"])
 
     def _layout(self, key: str) -> Path:
+        # A template starting from one of the roots is absolute, in which case
+        # `Path.__truediv__` discards the left-hand side. A relative template is still
+        # resolved under `project_location`, as every entry used to be.
         return self.project_location / self.raw["layout"][key].format(
+            **self.roots,
             dataset_name=self.dataset_name,
             params=self.params,
             data_version=self.data_version,
@@ -432,9 +477,15 @@ def load_config(
         raw[f"{other}_model"] = _deep_merge(base, raw.get(f"{other}_model", {}))
     raw["model"] = raw[f"{model_type}_model"]
 
-    project_location = str(raw["project_location"])
+    roots = resolve_roots(raw)
+    raw.update(roots)
     for key in ("deepfri2_src", "runs_dir"):
         if isinstance(raw.get(key), str):
-            raw[key] = raw[key].format(project_location=project_location)
+            raw[key] = raw[key].format(**roots)
+    for key, template in list(raw.get("preprocess", {}).items()):
+        if isinstance(template, str) and "{" in template:
+            # Fill only the roots. The remaining placeholders ({data_version}, {dataset_name}
+            # and so on) are filled per call by PreprocessConfig.path().
+            raw["preprocess"][key] = _format_roots(template, roots)
 
     return RunConfig(model_type=model_type, ontology=ontology, train_on=train_on, raw=raw)

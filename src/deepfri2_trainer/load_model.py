@@ -8,6 +8,7 @@ trainer's or the inference implementation.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import ModuleType
 
@@ -94,13 +95,43 @@ def build_structure_model(
     return model
 
 
-def load_weights(model: nn.Module, checkpoint: Path | str, strict: bool = True):
+def label_rows(cfg: RunConfig, go_terms: list[str] | None) -> list[int] | None:
+    """Rows of the ``weights`` checkpoints that hold this run's labels, or None.
+
+    Set ``weights_labels`` (a labels JSON, column index -> GO term, as shipped with the released
+    checkpoints) to fine-tune on a subset of the checkpoint's GO terms: every per-label output
+    row (the output layers and the fusion gate) is then taken from the row of the same GO term,
+    so the starting model predicts exactly what the checkpoint predicts for those terms.
+    """
+    path = cfg.raw.get("weights_labels")
+    if not path or go_terms is None:
+        return None
+    labels = json.loads(Path(path).read_text())
+    index = {term: int(i) for i, term in labels.items()}
+    missing = [term for term in go_terms if term not in index]
+    if missing:
+        raise KeyError(f"{len(missing)} labels of this run are not outputs of {path}: {missing[:10]}")
+    return [index[term] for term in go_terms]
+
+
+def load_weights(model: nn.Module, checkpoint: Path | str, strict: bool = True,
+                 rows: list[int] | None = None):
+    """Load a checkpoint; ``rows`` (see :func:`label_rows`) selects its per-label outputs."""
     checkpoint = Path(checkpoint)
     if not checkpoint.is_file():
         raise FileNotFoundError(f"checkpoint {checkpoint} not found")
     state_dict = torch.load(checkpoint, map_location="cpu", weights_only=True)
     if isinstance(state_dict, dict) and "state_dict" in state_dict:
         state_dict = state_dict["state_dict"]
+    if rows is not None:
+        own, sliced = model.state_dict(), []
+        for key, value in state_dict.items():
+            target = own.get(key)
+            if (target is not None and value.ndim and value.shape != target.shape
+                    and target.shape[0] == len(rows) and value.shape[1:] == target.shape[1:]):
+                state_dict[key] = value[rows]
+                sliced.append(key)
+        print(f"label subset: {len(rows)} of the checkpoint's outputs, rows taken for {sliced}")
     result = model.load_state_dict(state_dict, strict=strict)
     print(
         f"loaded {checkpoint}: missing={len(result.missing_keys)} "
@@ -111,7 +142,7 @@ def load_weights(model: nn.Module, checkpoint: Path | str, strict: bool = True):
 
 def build_fusion_model(
     cfg: RunConfig, num_labels: int, emb_size: int, module: ModuleType = model_defs,
-    load_submodels: bool = True,
+    load_submodels: bool = True, go_terms: list[str] | None = None,
 ) -> nn.Module:
     """``FusionModel``: frozen structure + frozen sequence sub-model + trainable gate.
 
@@ -123,8 +154,9 @@ def build_fusion_model(
 
     if load_submodels:
         refs = cfg.weights
-        load_weights(structure_model, cfg.resolve_weights(refs["structure"], "structure"))
-        load_weights(sequence_model, cfg.resolve_weights(refs["sequence"], "sequence"))
+        rows = label_rows(cfg, go_terms)
+        load_weights(structure_model, cfg.resolve_weights(refs["structure"], "structure"), rows=rows)
+        load_weights(sequence_model, cfg.resolve_weights(refs["sequence"], "sequence"), rows=rows)
 
     return module.FusionModel(
         structure_model=structure_model,
@@ -153,18 +185,20 @@ def build_model_from(
 
 
 def build_model(
-    cfg: RunConfig, num_labels: int, emb_size: int, device: str | torch.device
+    cfg: RunConfig, num_labels: int, emb_size: int, device: str | torch.device,
+    go_terms: list[str] | None = None,
 ) -> nn.Module:
     """Build the model this run trains, load any initial weights, move it to ``device``.
 
     A sequence or structure run with a ``weights`` reference is fine-tuned on top of that
     checkpoint; without one it starts from scratch. A fusion run always loads its two frozen
-    sub-models.
+    sub-models. ``go_terms`` (the run's labels) is used only with ``weights_labels``.
     """
     apply_backend_settings(cfg)
 
     if cfg.model_type == "fusion":
-        return build_fusion_model(cfg, num_labels, emb_size).to(device=device)
+        model = build_fusion_model(cfg, num_labels, emb_size, go_terms=go_terms)
+        return restrict_trainable(model, cfg, go_terms).to(device=device)
 
     if cfg.model_type == "sequence":
         model = build_sequence_model(cfg, num_labels, emb_size)
@@ -176,6 +210,42 @@ def build_model(
     reference = cfg.weights.get(cfg.model_type)
     if reference:
         print(f"fine-tuning on top of {reference}")
-        load_weights(model, cfg.resolve_weights(reference, cfg.model_type))
+        load_weights(model, cfg.resolve_weights(reference, cfg.model_type), rows=label_rows(cfg, go_terms))
 
-    return model.to(device=device)
+    return restrict_trainable(model, cfg, go_terms).to(device=device)
+
+
+#: The per-label output of each model type: one row per GO term.
+HEAD = {"sequence": "output_layer", "structure": "out", "fusion": "refine_gate"}
+
+
+def restrict_trainable(model: nn.Module, cfg: RunConfig, go_terms: list[str] | None) -> nn.Module:
+    """Frozen-backbone fine-tuning: train only the output rows of ``training.trainable_terms``.
+
+    ``training.trainable_terms`` is a list of GO terms, or a text file with one per line. Everything
+    else is frozen and the model is kept in eval mode (no dropout, BatchNorm statistics fixed), and
+    the gradient of every other row of the per-label head (``HEAD``) is zeroed. With Adam and no
+    weight decay a zero gradient is a zero update, so every other output stays exactly that of the
+    starting checkpoint. A fusion model already freezes its sub-models; only its gate rows are masked.
+    """
+    terms = cfg.training.get("trainable_terms")
+    if not terms:
+        return model
+    if isinstance(terms, str):
+        terms = Path(terms).read_text().split()
+    missing = [term for term in terms if term not in (go_terms or [])]
+    if missing:
+        raise KeyError(f"trainable_terms not among this run's labels: {missing[:10]}")
+    rows = torch.zeros(len(go_terms), dtype=torch.bool)
+    rows[[go_terms.index(term) for term in terms]] = True
+    head = getattr(model, HEAD[cfg.model_type])
+    for name, p in model.named_parameters():
+        p.requires_grad = name.startswith(HEAD[cfg.model_type] + ".")
+    for p in head.parameters():
+        mask = rows.to(p.dtype).view(-1, *[1] * (p.dim() - 1))
+        p.register_hook(lambda grad, mask=mask: grad * mask.to(grad.device))
+    if cfg.model_type != "fusion":
+        model.train = lambda mode=True: nn.Module.train(model, False)
+        model.eval()
+    print(f"frozen backbone: training {int(rows.sum())} of {len(go_terms)} rows of `{HEAD[cfg.model_type]}`")
+    return model

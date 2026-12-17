@@ -4,10 +4,27 @@
 # NOTE: values containing a `{placeholder}` must be quoted -- an unquoted leading `{`
 # is a YAML flow mapping and will not parse.
 
-# Root of the deepFRI2 data tree (equivalent to the PROJECT_LOCATION env variable
-# used by FRIdata / toolbox). All `layout` templates below are relative to it, and
-# `{project_location}` below expands to it.
+# ---------------------------------------------------------------------------------------
+# Roots. Each one can be overridden by an environment variable, so that a different machine
+# requires no edit to this file:
+#
+#   PROJECT_LOCATION        -> project_location
+#   DEEPFRI2_SOURCE_DATA    -> source_data
+#   DEEPFRI2_FRIDATA        -> fridata_root
+# ---------------------------------------------------------------------------------------
+
+# Root of the deepFRI2 working tree (equivalent to the PROJECT_LOCATION env variable used
+# by FRIdata / toolbox). Run outputs and the sibling repositories are found under it.
 project_location: /mnt/vdb2/var/storage/deepfri2
+
+# Root of the published source data, that is, everything downloaded from the archive before
+# retraining. Contains `inputs/`, `target_matrix/`, `sequences/` and the `fridata/` placeholder.
+source_data: '{project_location}/data_repository/source_data/training'
+
+# Root of the FRIdata stores, that is, the per-residue embeddings and the distograms. These
+# amount to roughly 500 GB and are not part of the archive. `{source_data}/fridata/PLACEHOLDER.md`
+# describes how to rebuild them. Set this to the location at which they are held.
+fridata_root: '{source_data}/fridata'
 
 # Path to the deepFRI2 inference repository `src` directory. Used only for the
 # architecture parity check: the trainer's own model definitions
@@ -18,36 +35,37 @@ deepfri2_src: '{project_location}/production/deepFRI2/src'
 # Root for run outputs. Each run gets its own directory
 # `<runs_dir>/<ontology>__<model type>__<wandb run name>/`; `<runs_dir>/training.log` is a
 # single append-only log across all runs.
-runs_dir: '{project_location}/production/training/runs'
+runs_dir: '{source_data}/runs'
 
 # Preprocessing (`python preprocess.py`): where the primitive inputs live and where the
 # derived target matrices are written.
 preprocess:
   # training IDs, information content, CAZy mapping tables, test-set protein list.
-  inputs_dir: '{project_location}/production/training/data/inputs/{data_version}'
-  # annots_<ontology>.pickle: GO annotations propagated over the graph
+  inputs_dir: '{source_data}/inputs/{data_version}'
+  # annots_<ontology>.pickle: GO annotations propagated over the graph. Several gigabytes and
+  # not part of the archive, required only to rebuild the target matrices from scratch.
   annotations_dir: '{project_location}/data/inputs/{data_version}/graphs/{go_version}'
-  # unified_reduced.csv: annotation metadata -- quality, testing flag, sequences
+  # unified_reduced.csv: annotation metadata, namely quality, testing flag and sequences
   unified_file: '{project_location}/data/inputs/{data_version}/unified_reduced.csv'
   # FRIdata output: `sequences_idx` maps protein id -> a FASTA path relative to `fridata_dir`
-  fridata_dir: '{project_location}/toolbox/data'
-  sequences_idx: '{project_location}/toolbox/data/datasets/{dataset_name}/sequences.idx'
+  fridata_dir: '{fridata_root}'
+  sequences_idx: '{fridata_root}/datasets/{dataset_name}/sequences.idx'
 
-  # MMseqs2, for the homology-aware train/eval split
-  mmseqs_bin: /home/PawelSz/mmseqs/bin/mmseqs
+  # MMseqs2, for the homology-aware train/eval split. A bare name is looked up on PATH.
+  mmseqs_bin: mmseqs
 
   # Everything preprocess.py writes. The `layout` entries below read from here.
-  out_dir: '{project_location}/production/training/data/target_matrix'
+  out_dir: '{source_data}/target_matrix'
 
   # Custom tasks (labels from a CSV, not GO): `preprocess.py --task NAME` writes
   # `<custom_tasks_dir>/NAME/`, and `train.py --task NAME` reads it back.
-  custom_tasks_dir: '{project_location}/production/training/data/custom'
+  custom_tasks_dir: '{source_data}/custom'
 
   # Append-only record of every preprocessing run, the counterpart of runs_dir/training.log
-  log_file: '{project_location}/production/training/data/data.log'
+  log_file: '{source_data}/data.log'
 
-# Data-tree layout, relative to `project_location`. Placeholders are filled from the
-# data config: {dataset_name}, {params}, {data_version}, {ontology}, {threshold}.
+# Data-tree layout. Entries are absolute templates built from the roots above. 
+# A relative entry is resolved against `project_location`.
 #
 # One block for the whole repository: training reads it through `RunConfig`, and the CAFA
 # evaluation, `calibrate.py` and `validate.ipynb` read it through `EvalPaths.from_configs()`.
@@ -56,23 +74,24 @@ preprocess:
 # the data tree is still an edit to this file alone.
 layout:
   # -- training inputs --------------------------------------------------------------------
-  # Embedding / distogram index directories (contain dataset.json, embeddings.idx, ...)
-  datasets: toolbox/data/datasets
+  # Embedding / distogram index directories (contain dataset.json, embeddings.idx, ...).
+  # NOT in the archive; see `{source_data}/fridata/PLACEHOLDER.md`.
+  datasets: '{fridata_root}/datasets'
   # Target matrix (go_indices, protein_vectors, weights, adjacency, grand truth, ...) -- written
   # by preprocess.py into `preprocess.out_dir`; keep these three in sync with it.
-  target_matrix: production/training/data/target_matrix/{dataset_name}/{params}/target_matrix
+  target_matrix: '{source_data}/target_matrix/{dataset_name}/{params}/target_matrix'
   # train/eval split (train.tsv, eval.tsv)
-  split: production/training/data/target_matrix/{dataset_name}/{params}/mmseqs_output
+  split: '{source_data}/target_matrix/{dataset_name}/{params}/mmseqs_output'
   # CAZy test-set target matrix
-  cazy_target_matrix: production/training/data/target_matrix/cazy/{data_version}/uniprot/{ontology}_{threshold}
+  cazy_target_matrix: '{source_data}/target_matrix/cazy/{data_version}/uniprot/{ontology}_{threshold}'
 
   # -- evaluation and calibration ---------------------------------------------------------
   # GO graph CAFA-evaluator scores against
-  obo: production/training/data/inputs/{data_version}/graphs/{go_version}/go.obo
+  obo: '{source_data}/inputs/{data_version}/graphs/{go_version}/go.obo'
   # Information accretion. Without this file only the unweighted CAFA metrics are available.
-  ia: production/training/data/inputs/{data_version}/information_content/IA_{data_version}_HQ.tsv
+  ia: '{source_data}/inputs/{data_version}/information_content/IA_{data_version}_HQ.tsv'
   # Test-set proteins that have an experimental structure; the test split is scored on these
-  struct_test_ids: production/training/data/inputs/{data_version}/testset/proteins.txt
+  struct_test_ids: '{source_data}/inputs/{data_version}/testset/proteins.txt'
   # deepFRI2 prediction TSVs are looked up here and in the run directories under `runs_dir`
   predictions: training/results/predictions
   # third-party predictions, one directory per split

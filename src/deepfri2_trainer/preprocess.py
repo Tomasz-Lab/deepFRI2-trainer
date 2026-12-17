@@ -34,7 +34,7 @@ from typing import Sequence
 import pandas as pd
 import yaml
 
-from .config import CONFIG_DIR, ONTOLOGIES, _deep_merge
+from .config import CONFIG_DIR, ONTOLOGIES, _deep_merge, resolve_roots
 from .utils.split import fasta_to_dict, run_split_pipeline, write_fasta
 from .utils.target_matrix import TARGET_FILES, InferenceTargetMatrix, TargetMatrix, load_go_graphs
 
@@ -134,6 +134,7 @@ class PreprocessConfig:
     annotation_threshold: int
     dataset_name: str
     paths: dict[str, str]
+    roots: dict = field(default_factory=dict)
     qualities: list[str] = field(default_factory=lambda: ["HQ"])
     exclude_roots: bool = False
     split: dict = field(default_factory=dict)
@@ -151,12 +152,13 @@ class PreprocessConfig:
         # nested overrides merge into the config block rather than replacing it, so
         # `--set cazy.mapping=...` keeps the rest of the cazy settings
         defaults = {
-            "project_location": Path(paths["project_location"]),
+            "project_location": Path(resolve_roots(paths)["project_location"]),
             "data_version": version,
             "go_version": str(data["go_version"]),
             "annotation_threshold": int(data["annotation_threshold"]),
             "dataset_name": data["dataset_name"].format(data_version=version),
             "paths": paths["preprocess"],
+            "roots": resolve_roots(paths),
             "qualities": settings.get("qualities", ["HQ"]),
             "exclude_roots": bool(settings.get("exclude_roots", False)),
             "split": settings.get("split", {}),
@@ -173,7 +175,8 @@ class PreprocessConfig:
 
     def path(self, key: str, **extra) -> Path:
         return Path(self.paths[key].format(
-            project_location=self.project_location,
+            # `roots` already carries project_location, resolved with its env override
+            **{"project_location": self.project_location, **self.roots},
             data_version=self.data_version,
             go_version=self.go_version,
             dataset_name=self.dataset_name,
@@ -213,7 +216,11 @@ class PreprocessConfig:
 
     @property
     def mmseqs_bin(self) -> Path:
-        return self.path("mmseqs_bin")
+        """The MMseqs2 executable; a bare name is looked up on PATH, a path is taken as given."""
+        configured = self.path("mmseqs_bin")
+        if configured.parent == Path("."):
+            return Path(shutil.which(configured.name) or configured.name)
+        return configured
 
     @property
     def log_file(self) -> Path:
@@ -255,7 +262,7 @@ class PreprocessConfig:
         existing = {}
         for ontology in ontologies:
             directory = Path(self.go_indices_from.format(
-                project_location=self.project_location,
+                **{"project_location": self.project_location, **self.roots},
                 data_version=self.data_version,
                 go_version=self.go_version,
                 dataset_name=self.dataset_name,
@@ -271,7 +278,8 @@ class PreprocessConfig:
         if not template:
             return None
         return template.format(
-            project_location=self.project_location, data_version=self.data_version,
+            **{"project_location": self.project_location, **self.roots},
+            data_version=self.data_version,
             go_version=self.go_version, dataset_name=self.dataset_name,
             params=self.params(ontology), ontology=ontology,
             threshold=self.annotation_threshold)
@@ -388,7 +396,8 @@ def adopt_split(cfg: PreprocessConfig, ontology: str) -> None:
     every existing score incomparable.
     """
     source = Path(cfg.split["adopt_from"].format(
-        project_location=cfg.project_location, data_version=cfg.data_version,
+        **{"project_location": cfg.project_location, **cfg.roots},
+        data_version=cfg.data_version,
         go_version=cfg.go_version, dataset_name=cfg.dataset_name,
         params=cfg.params(ontology), ontology=ontology,
         threshold=cfg.annotation_threshold))
@@ -399,18 +408,24 @@ def adopt_split(cfg: PreprocessConfig, ontology: str) -> None:
     if missing:
         raise FileNotFoundError(f"cannot adopt the split from {source}: {missing} not found")
 
+    in_place = destination.resolve() == source.resolve()
+
     adopted = []
     for name in SPLIT_ARTEFACTS:
         if (source / name).is_file():
-            shutil.copy2(source / name, destination / name)
+            if not in_place:
+                shutil.copy2(source / name, destination / name)
             adopted.append(name)
     trainval = source.parent / "sequences_trainval.fasta"
     if trainval.is_file():
-        shutil.copy2(trainval, cfg.ontology_dir(ontology) / trainval.name)
+        target = cfg.ontology_dir(ontology) / trainval.name
+        if target.resolve() != trainval.resolve():
+            shutil.copy2(trainval, target)
         adopted.append(trainval.name)
 
     counts = {name: _split_size(destination / f"{name}.tsv") for name in ("train", "eval")}
-    note(ontology, f"adopted {len(adopted)} files from {source}")
+    note(ontology, f"{'kept' if in_place else 'adopted'} {len(adopted)} files "
+                   f"{'in' if in_place else 'from'} {source}")
     note(ontology, f"  {', '.join(adopted)}")
     note(ontology, f"  {counts['train']:,} train / {counts['eval']:,} eval proteins")
 

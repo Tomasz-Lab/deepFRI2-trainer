@@ -13,12 +13,14 @@ import os
 import pickle
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 import pandas as pd
 import yaml
+
+from deepfri2_trainer.config import resolve_roots
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONFIG_DIR = REPO_ROOT / "configs"
@@ -62,6 +64,7 @@ class EvalPaths:
     go_version: str
     annotation_threshold: int
     dataset_name: str
+    roots: dict = field(default_factory=dict)
     testset_suffix: str = "_test_AF3"
     cazyset_suffix: str = "_cazy_uniprot"
     runs_dir: Path | None = None
@@ -85,7 +88,8 @@ class EvalPaths:
                     "path lives. Restore it, or pass `layout=` explicitly.")
         data = (yaml.safe_load((config_dir / "data.yaml").read_text()) or {})["data"]
 
-        location = os.getenv("PROJECT_LOCATION") or paths["project_location"]
+        roots = resolve_roots(paths)
+        location = roots["project_location"]
         version = str(data["data_version"])
         runs_dir = paths.get("runs_dir")
         return cls(**{
@@ -97,7 +101,8 @@ class EvalPaths:
             "dataset_name": data["dataset_name"].format(data_version=version),
             "testset_suffix": data.get("testset_suffix", "_test_AF3"),
             "cazyset_suffix": data.get("cazyset_suffix", "_cazy_uniprot"),
-            "runs_dir": Path(runs_dir.format(project_location=location)) if runs_dir else None,
+            "roots": roots,
+            "runs_dir": Path(runs_dir.format(**roots)) if runs_dir else None,
             **overrides,
         })
 
@@ -114,6 +119,7 @@ class EvalPaths:
                 f"no `{key}` entry in the `layout:` block of configs/paths.yaml; "
                 f"it holds {sorted(self.layout)}")
         return self.project_location / self.layout[key].format(
+            **self.roots,
             data_version=self.data_version,
             go_version=self.go_version,
             dataset_name=self.dataset_name,

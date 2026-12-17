@@ -38,8 +38,23 @@ conda env create -f environment.yml && conda activate deepfri2_trainer
 wandb login                      # optional; --no-wandb trains offline
 ```
 
-All paths are in `configs/paths.yaml`, the only file to edit on a new machine. Hyperparameters
-are in `configs/{data,sequence,structure,fusion}.yaml`; any key can be overridden with `--set`.
+All paths are in `configs/paths.yaml`. They are built from three roots, each of which can be set
+by an environment variable, so a new machine usually needs no edit to the file:
+
+| Root | Environment variable | What it is |
+|---|---|---|
+| `project_location` | `PROJECT_LOCATION` | the working tree holding the sibling repositories |
+| `source_data` | `DEEPFRI2_SOURCE_DATA` | the published training inputs: GO graph, target matrices, splits |
+| `fridata_root` | `DEEPFRI2_FRIDATA` | the FRIdata embedding and distogram stores |
+
+The source data is published with the paper; the embedding and distogram stores are too large to
+archive and are rebuilt with FRIdata. Hyperparameters are in
+`configs/{data,sequence,structure,fusion}.yaml`; any key can be overridden with `--set`.
+
+```bash
+export DEEPFRI2_SOURCE_DATA=/path/to/source_data/training
+export DEEPFRI2_FRIDATA=/path/to/the/fridata/stores
+```
 
 Details: [configuration](documentation/configuration.md).
 

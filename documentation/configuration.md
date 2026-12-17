@@ -5,12 +5,18 @@ are merged for every run:
 
 | File | Contents |
 |---|---|
-| `paths.yaml` | machine-specific roots (`project_location`, `deepfri2_src`, `runs_dir`) and the `layout:` of the data tree. The only file to edit when moving to another machine. |
+| `paths.yaml` | machine-specific roots (`project_location`, `source_data`, `fridata_root`), `deepfri2_src`, `runs_dir` and the `layout:` of the data tree. Moving to another machine normally needs no edit here, only the environment variables below. |
 | `data.yaml` | dataset and GO versions, annotation threshold, sequence length, batch size, workers |
 | `sequence.yaml`, `structure.yaml`, `fusion.yaml` | architecture, optimiser, loss, epochs, initial weights |
 
-In `paths.yaml`, `{project_location}` expands to the data-tree root. Values containing a
-`{placeholder}` must be quoted.
+In `paths.yaml`, every `layout:` and `preprocess:` entry is built from the three roots, which are
+resolved in order so that each may refer to the ones before it. Each root is overridden by its
+environment variable when that is set: `PROJECT_LOCATION`, `DEEPFRI2_SOURCE_DATA` and
+`DEEPFRI2_FRIDATA`. An entry that does not start from a root is still resolved under
+`project_location`. Values containing a `{placeholder}` must be quoted.
+
+`python preprocess.py --dry-run` prints the resolved configuration and checks that every input
+exists, which is the quickest way to verify a new machine.
 
 A `per_ontology:` block in a model config is merged in for the selected ontology:
 

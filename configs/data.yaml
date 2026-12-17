@@ -21,7 +21,7 @@ data:
   # The released deepFRI2 checkpoints use 50 for all three ontologies.
   annotation_threshold: 50
 
-  # Sequence / distogram preprocessing (must match the inference-time settings in
+  # Sequence / distogram preprocessing (make sure to change the inference-time settings in
   # deepFRI2/src/deepFRI2/config.py: MAX_SEQ_LEN, SIGMA_DIST)
   max_seq_len: 1020
   sigma_dist: 10
@@ -41,14 +41,14 @@ preprocess:
 
   # Adopt the GO-term ordering of an existing go_indices.pkl instead of deriving a fresh one.
   # The template may use {dataset_name}, {params} and {ontology}.
-  go_indices_from: '{project_location}/training/train_val_split/{dataset_name}/{params}/target_matrix'
+  go_indices_from: '{source_data}/target_matrix/{dataset_name}/{params}/target_matrix'
 
   # Homology-aware train/eval split: cluster with MMseqs2, then assign whole clusters, so no
   # eval protein has a close homologue in training.
   split:
     # Adopt an existing split rather than computing one.
     # Set to null for a new label space, which then uses `seed`.
-    adopt_from: '{project_location}/training/train_val_split/{dataset_name}/{params}/mmseqs_output'
+    adopt_from: '{source_data}/target_matrix/{dataset_name}/{params}/mmseqs_output'
 
     min_seq_id: 0.5        # MMseqs2 clustering identity
     eval_fraction: 0.1     # target share of proteins held out
