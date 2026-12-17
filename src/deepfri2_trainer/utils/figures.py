@@ -38,7 +38,8 @@ PALETTE: dict[str, str] = {}
 #: first entry is used for a single model of that type; further models of the same type walk
 #: down the ramp, which keeps an arbitrary number of them legible and still grouped by hue.
 MODEL_COLORS = {
-    "sequence": ("#00D9FF", "#5EE7FF", "#00B2D1"),   # light blue
+    # "sequence": ("#00D9FF", "#5EE7FF", "#00B2D1"),   # light blue
+    "sequence": ("#2CA02C", "#57D157", "#227C22"),
     "structure": ("#0070D1", "#5CABFF", "#004FA3"),  # blue
     "fusion": ("#FF0000", "#FF5C5C", "#D10000"),     # red
 }
@@ -209,6 +210,7 @@ def curve(
     legend: bool = True,
     guides: bool | None = None,
     ylim: tuple[float, float] | None = None,
+    legend_ncols: int = 1,
     **line_kwargs,
 ):
     """One metric against the decision threshold, one line per method."""
@@ -225,12 +227,13 @@ def curve(
 
     base = metric.removesuffix("_w")
     ax.set(xlim=(0, 1), xlabel="Threshold",
-           ylabel=f"{label_of('metric', base)}{' (weighted)' if weighted else ''}")
+           # ylabel=f"{label_of('metric', base)}{' (weighted)' if weighted else ''}")
+           ylabel=f"{label_of('metric', base)}{'' if weighted else ''}")
     bounded = base not in UNBOUNDED
     ax.set_ylim(*(ylim or ((0, 1.02) if bounded else _fit_ylim(frame, column))))
     _guides(ax, guides, horizontal=bounded)
     if legend:
-        ax.legend(fontsize=STYLE["legend_fontsize"], loc="best")
+        ax.legend(fontsize=STYLE["legend_fontsize"], loc="best", ncols=legend_ncols)
     return ax
 
 
@@ -254,6 +257,8 @@ def pr_curve(
     legend: bool = True,
     guides: bool | None = None,
     iso_f1: bool | None = None,
+    loc = "best",
+    legend_ncols: int = 1,
     **line_kwargs,
 ):
     """Precision against recall, with F1 contours behind it.
@@ -277,11 +282,12 @@ def pr_curve(
         else:
             ax.plot(rows[rc], rows[pr], color=palette[method], lw=widths[method], label=label, **line_kwargs)
 
-    suffix = " (weighted)" if weighted else ""
+    # suffix = " (weighted)" if weighted else ""
+    suffix = ""
     ax.set(xlim=(0, 1), ylim=(0, 1.02), xlabel="Recall" + suffix, ylabel="Precision" + suffix)
     _guides(ax, guides)
     if legend:
-        ax.legend(fontsize=STYLE["legend_fontsize"], loc="best")
+        ax.legend(fontsize=STYLE["legend_fontsize"], loc=loc, ncols=legend_ncols)
     return ax
 
 
@@ -299,7 +305,11 @@ def _iso_f1(ax, levels: Sequence[float] = np.arange(0.1, 1.0, 0.1)) -> None:
 
 
 def _draw(curves, metric, **kwargs):
-    """Dispatch ``"pr_rc"`` to :func:`pr_curve` and everything else to :func:`curve`."""
+    """Dispatch ``"pr_rc"`` to :func:`pr_curve` and everything else to :func:`curve`.
+
+    Everything but ``metric`` travels by keyword: both targets take ``curves`` (and ``curve``
+    also ``metric``) positionally and keyword-only arguments after that.
+    """
     return pr_curve(curves, **kwargs) if metric == "pr_rc" else curve(curves, metric, **kwargs)
 
 
@@ -316,6 +326,7 @@ def panel(
     ncols: int = 2,
     figsize: tuple[float, float] | None = None,
     legend_on: int = 0,
+    legend_ncols: int = 1,
     **kwargs,
 ):
     """A grid of panels for one (split, ontology); ``"pr_rc"`` draws the precision-recall curve.
@@ -330,7 +341,7 @@ def panel(
 
     for index, metric in enumerate(metrics):
         _draw(curves, metric, split=split, ontology=ontology, weighted=weighted,
-              ax=axes[index], legend=(index == legend_on), **kwargs)
+              ax=axes[index], legend=(index == legend_on), legend_ncols=legend_ncols, **kwargs)
     for axis in axes[len(metrics):]:
         axis.set_visible(False)
 
@@ -349,6 +360,7 @@ def compare(
     weighted: bool = True,
     values: Sequence[str] | None = None,
     figsize: tuple[float, float] | None = None,
+    legend_ncols: int = 1,
     **kwargs,
 ):
     """One metric across ontologies (``by="ontology"``) or across splits (``by="split"``).
@@ -366,7 +378,7 @@ def compare(
 
     for index, value in enumerate(values):
         _draw(curves, metric, weighted=weighted, ax=axes[index], legend=(index == 0),
-              **{"split": split, "ontology": ontology, by: value}, **kwargs)
+              **{"split": split, "ontology": ontology, by: value}, legend_ncols=legend_ncols, **kwargs)
         axes[index].set_title(label_of(by, value), fontsize=10)
         if index:
             axes[index].set_ylabel("")
@@ -388,6 +400,7 @@ def bars(
     colors: dict[str, str] | None = None,
     annotate: bool = True,
     figsize: tuple[float, float] | None = None,
+    legend_ncols: int = 1,
 ):
     """Grouped bars of a headline number (``fmax``, ``smin``, ``f_micro``, ...) per ontology."""
     frame = summarize(select(curves, split=split), weighted=weighted, decimals=None)
@@ -410,7 +423,7 @@ def bars(
 
     ax.set_xticks(positions, ontologies)
     ax.set_ylabel(label_of("metric", metric))
-    ax.legend(fontsize=STYLE["legend_fontsize"], loc="best")
+    ax.legend(fontsize=STYLE["legend_fontsize"], loc="best", ncols=legend_ncols)
     ax.margins(y=0.12)
     _named(fig, f"bars_{metric}", weighted, split=split)
     fig.tight_layout()
