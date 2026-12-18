@@ -1,8 +1,8 @@
 # deepFRI2-trainer
 
 Training, fine-tuning and retraining of the [deepFRI2](https://github.com/Tomasz-Lab/deepFRI2)
-protein function predictor. Input datasets (sequences, distograms, ESM-2 embeddings) come from
-[FRIdata](https://github.com/Tomasz-Lab/FRIdata); this repository only reads them.
+protein function predictor. Input datasets (sequences, distograms, residue-level embeddings) are produced by
+[FRIdata](https://github.com/Tomasz-Lab/FRIdata).
 
 deepFRI2 predicts Gene Ontology (GO) terms for a protein, separately for each of the three
 ontologies: Molecular Function (MF), Cellular Component (CC) and Biological Process (BP). For
